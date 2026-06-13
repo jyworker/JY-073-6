@@ -3,8 +3,10 @@ package com.az.gitember.ui;
 import com.az.gitember.data.Project;
 import com.az.gitember.data.ScmItem;
 import com.az.gitember.data.ScmRevisionInformation;
+import com.az.gitember.dialog.GitNotesDialog;
 import com.az.gitember.service.Context;
 import com.az.gitember.service.ExtensionMap;
+import com.az.gitember.service.GitNotesService;
 import com.az.gitember.service.GitemberUtil;
 import com.az.gitember.service.avatar.AvatarService;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
@@ -65,6 +67,19 @@ public class CommitDetailPanel extends JPanel {
     private final JTabbedPane tabbedPane;
 
     private ScmRevisionInformation currentRevision;
+
+    private String currentNoteContent;
+    private boolean noteLoaded;
+
+    private final JTextArea noteArea;
+    private final JLabel noNoteLabel;
+
+    /** Callback fired when a note is added/edited/deleted, so the history panel can refresh. */
+    private Runnable onNoteChanged;
+
+    public void setOnNoteChanged(Runnable callback) {
+        this.onNoteChanged = callback;
+    }
 
     /** File names (short paths) that matched the last Lucene search for the current commit. */
     private Set<String> matchedFiles = Set.of();
@@ -146,10 +161,41 @@ public class CommitDetailPanel extends JPanel {
         diffPanel.add(new RTextScrollPane(diffArea), BorderLayout.CENTER);
         tabbedPane.addTab("Diff", diffPanel);
 
-        // Lazy load diff when tab selected
+        // === Notes tab ===
+        JPanel notesPanel = new JPanel(new BorderLayout(4, 4));
+
+        noteArea = new JTextArea();
+        noteArea.setEditable(false);
+        noteArea.setLineWrap(true);
+        noteArea.setWrapStyleWord(true);
+        noteArea.setFont(SyntaxStyleUtil.monoFont());
+        JScrollPane noteScroll = new JScrollPane(noteArea);
+
+        JPanel notesToolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+        JButton addEditNoteBtn = new JButton("Add/Edit Note");
+        addEditNoteBtn.addActionListener(e -> onAddEditNote());
+        JButton deleteNoteBtn = new JButton("Delete Note");
+        deleteNoteBtn.setForeground(Color.RED);
+        deleteNoteBtn.addActionListener(e -> onDeleteNote());
+        notesToolbar.add(addEditNoteBtn);
+        notesToolbar.add(deleteNoteBtn);
+
+        noNoteLabel = new JLabel("No note attached to this commit.");
+        noNoteLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
+        noNoteLabel.setHorizontalAlignment(SwingConstants.CENTER);
+
+        notesPanel.add(notesToolbar, BorderLayout.NORTH);
+        notesPanel.add(noteScroll, BorderLayout.CENTER);
+
+        tabbedPane.addTab("Notes", notesPanel);
+
+        // Lazy load diff / notes when tab selected
         tabbedPane.addChangeListener(e -> {
-            if (tabbedPane.getSelectedIndex() == 1 && currentRevision != null) {
+            int idx = tabbedPane.getSelectedIndex();
+            if (idx == 1 && currentRevision != null) {
                 loadRawDiff();
+            } else if (idx == 2 && currentRevision != null) {
+                loadNote();
             }
         });
 
@@ -543,9 +589,12 @@ public class CommitDetailPanel extends JPanel {
 
     public void showRevision(ScmRevisionInformation rev) {
         this.currentRevision = rev;
+        this.currentNoteContent = null;
+        this.noteLoaded = false;
         diffArea.setText("");
         diffArea.removeAllLineHighlights();
         searchBar.close();
+        noteArea.setText("");
 
         if (rev == null) {
             clearFields();
@@ -696,6 +745,160 @@ public class CommitDetailPanel extends JPanel {
                         "Error", JOptionPane.ERROR_MESSAGE);
             }
         }
+    }
+
+    private void loadNote() {
+        if (currentRevision == null || noteLoaded) return;
+        String sha = currentRevision.getRevisionFullName();
+        if (sha == null) return;
+
+        new SwingWorker<String, Void>() {
+            @Override
+            protected String doInBackground() throws Exception {
+                return new GitNotesService(
+                        Context.getGitRepoService().getRepository()).getNote(sha);
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    currentNoteContent = get();
+                    noteLoaded = true;
+                    if (currentNoteContent != null) {
+                        noteArea.setText(currentNoteContent);
+                    } else {
+                        noteArea.setText("");
+                    }
+                    noteArea.setCaretPosition(0);
+                } catch (Exception e) {
+                    log.log(Level.FINE, "Cannot load note", e);
+                    noteArea.setText("");
+                    noteLoaded = true;
+                }
+            }
+        }.execute();
+    }
+
+    private void onAddEditNote() {
+        if (currentRevision == null) return;
+        String sha = currentRevision.getRevisionFullName();
+        if (sha == null) return;
+
+        if (!noteLoaded) {
+            new SwingWorker<String, Void>() {
+                @Override
+                protected String doInBackground() throws Exception {
+                    return new GitNotesService(
+                            Context.getGitRepoService().getRepository()).getNote(sha);
+                }
+
+                @Override
+                protected void done() {
+                    try {
+                        currentNoteContent = get();
+                        noteLoaded = true;
+                        openNoteDialog(sha, currentNoteContent);
+                    } catch (Exception e) {
+                        openNoteDialog(sha, null);
+                    }
+                }
+            }.execute();
+        } else {
+            openNoteDialog(sha, currentNoteContent);
+        }
+    }
+
+    private void openNoteDialog(String sha, String existingNote) {
+        GitNotesDialog dlg = new GitNotesDialog(
+                (Frame) SwingUtilities.getWindowAncestor(this), sha, existingNote);
+        dlg.setVisible(true);
+        if (dlg.isConfirmed()) {
+            if (dlg.isDeleteRequested()) {
+                new SwingWorker<Void, Void>() {
+                    @Override
+                    protected Void doInBackground() throws Exception {
+                        new GitNotesService(Context.getGitRepoService().getRepository())
+                                .removeNote(sha, dlg.getNotesRef());
+                        return null;
+                    }
+
+                    @Override
+                    protected void done() {
+                        try {
+                            get();
+                            currentNoteContent = null;
+                            noteArea.setText("");
+                            noteLoaded = true;
+                            if (onNoteChanged != null) onNoteChanged.run();
+                        } catch (Exception ex) {
+                            JOptionPane.showMessageDialog(CommitDetailPanel.this,
+                                    "Failed to delete note: " + ex.getMessage(),
+                                    "Error", JOptionPane.ERROR_MESSAGE);
+                        }
+                    }
+                }.execute();
+            } else {
+                new SwingWorker<Void, Void>() {
+                    @Override
+                    protected Void doInBackground() throws Exception {
+                        new GitNotesService(Context.getGitRepoService().getRepository())
+                                .addNote(sha, dlg.getNoteContent(), dlg.getNotesRef());
+                        return null;
+                    }
+
+                    @Override
+                    protected void done() {
+                        try {
+                            get();
+                            currentNoteContent = dlg.getNoteContent();
+                            noteArea.setText(currentNoteContent);
+                            noteArea.setCaretPosition(0);
+                            noteLoaded = true;
+                            if (onNoteChanged != null) onNoteChanged.run();
+                        } catch (Exception ex) {
+                            JOptionPane.showMessageDialog(CommitDetailPanel.this,
+                                    "Failed to save note: " + ex.getMessage(),
+                                    "Error", JOptionPane.ERROR_MESSAGE);
+                        }
+                    }
+                }.execute();
+            }
+        }
+    }
+
+    private void onDeleteNote() {
+        if (currentRevision == null) return;
+        String sha = currentRevision.getRevisionFullName();
+        if (sha == null) return;
+
+        int option = JOptionPane.showConfirmDialog(this,
+                "Delete note from commit " + sha.substring(0, Math.min(7, sha.length())) + "?",
+                "Confirm Delete", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (option != JOptionPane.YES_OPTION) return;
+
+        new SwingWorker<Void, Void>() {
+            @Override
+            protected Void doInBackground() throws Exception {
+                new GitNotesService(Context.getGitRepoService().getRepository())
+                        .removeNote(sha);
+                return null;
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    get();
+                    currentNoteContent = null;
+                    noteArea.setText("");
+                    noteLoaded = true;
+                    if (onNoteChanged != null) onNoteChanged.run();
+                } catch (Exception ex) {
+                    JOptionPane.showMessageDialog(CommitDetailPanel.this,
+                            "Failed to delete note: " + ex.getMessage(),
+                            "Error", JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        }.execute();
     }
 
 

@@ -2,9 +2,11 @@ package com.az.gitember.ui;
 
 import com.az.gitember.data.Project;
 import com.az.gitember.data.ScmRevisionInformation;
+import com.az.gitember.dialog.GitNotesSearchDialog;
 import com.az.gitember.handler.CreateTagHandler;
 import com.az.gitember.handler.InteractiveRebaseHandler;
 import com.az.gitember.service.Context;
+import com.az.gitember.service.GitNotesService;
 import com.az.gitember.service.GitemberUtil;
 import org.eclipse.jgit.api.ResetCommand;
 import org.eclipse.jgit.api.errors.CheckoutConflictException;
@@ -55,6 +57,20 @@ public class HistoryPanel extends JPanel {
     private String  lastTreeName   = null;
     private boolean lastAllHistory = true;
 
+    /** Cache of commit SHAs that have notes, for fast lookups during rendering. */
+    private final java.util.Set<String> commitsWithNotes = new java.util.HashSet<>();
+
+    /** Callback when user selects "Add/Edit Note" from context menu. */
+    private java.util.function.Consumer<String> onAddEditNote;
+
+    public void setOnAddEditNote(java.util.function.Consumer<String> handler) {
+        this.onAddEditNote = handler;
+    }
+
+    public CommitDetailPanel getDetailPanel() {
+        return detailPanel;
+    }
+
     public HistoryPanel(StatusBar statusBar) {
         this.statusBar = statusBar;
         setLayout(new BorderLayout());
@@ -103,6 +119,8 @@ public class HistoryPanel extends JPanel {
         JMenuItem revertItem           = new JMenuItem("Revert commit");
         JMenuItem resetItem            = new JMenuItem("Reset to commit…");
         JMenuItem interactiveRebaseItem = new JMenuItem("Interactive Rebase onto here…");
+        JMenuItem addEditNoteItem       = new JMenuItem("Add/Edit Note…");
+        JMenuItem searchNotesItem       = new JMenuItem("Search Notes…");
 
         checkoutItem.addActionListener(e -> {
             PlotCommit<PlotLane> commit = selectedCommit();
@@ -200,6 +218,20 @@ public class HistoryPanel extends JPanel {
                     () -> loadHistory(lastTreeName, lastAllHistory));
         });
 
+        addEditNoteItem.addActionListener(e -> {
+            if (onAddEditNote != null) {
+                PlotCommit<PlotLane> commit = selectedCommit();
+                if (commit != null) onAddEditNote.accept(commit.getName());
+            }
+        });
+
+        searchNotesItem.addActionListener(e -> {
+            GitNotesSearchDialog dlg = new GitNotesSearchDialog(
+                    (Frame) SwingUtilities.getWindowAncestor(this));
+            dlg.setVisible(true);
+            dlg.doSearchOnOpen();
+        });
+
         commitMenu.add(checkoutItem);
         commitMenu.add(checkoutAsItem);
         commitMenu.addSeparator();
@@ -211,6 +243,9 @@ public class HistoryPanel extends JPanel {
         commitMenu.add(resetItem);
         commitMenu.addSeparator();
         commitMenu.add(interactiveRebaseItem);
+        commitMenu.addSeparator();
+        commitMenu.add(addEditNoteItem);
+        commitMenu.add(searchNotesItem);
 
         commitTable.addMouseListener(new MouseAdapter() {
             @Override public void mousePressed(MouseEvent ev)  { maybeShowMenu(ev); }
@@ -417,6 +452,7 @@ public class HistoryPanel extends JPanel {
                     List<PlotCommit<PlotLane>> commits = get();
                     allCommits = commits;
                     tableModel.setData(commits);
+                    refreshNotesCache();
                     statusBar.clearProgress();
                     statusBar.setStatus(commits.size() + " commits loaded");
                     refreshLuceneState();
@@ -479,6 +515,30 @@ public class HistoryPanel extends JPanel {
     private PlotCommit<PlotLane> selectedCommit() {
         int row = commitTable.getSelectedRow();
         return row >= 0 ? tableModel.getCommitAt(row) : null;
+    }
+
+    public String getSelectedCommitSha() {
+        PlotCommit<PlotLane> c = selectedCommit();
+        return c != null ? c.getName() : null;
+    }
+
+    public String getLastTreeName() {
+        return lastTreeName;
+    }
+
+    public boolean isLastAllHistory() {
+        return lastAllHistory;
+    }
+
+    private void refreshNotesCache() {
+        commitsWithNotes.clear();
+        try {
+            GitNotesService service = new GitNotesService(
+                    Context.getGitRepoService().getRepository());
+            commitsWithNotes.addAll(service.listCommitShasWithNotes());
+        } catch (Exception e) {
+            log.log(Level.FINE, "Cannot load notes cache", e);
+        }
     }
 
     /** Runs a git action on a background thread, showing status bar progress. */
@@ -568,9 +628,11 @@ public class HistoryPanel extends JPanel {
             graphCanvas.setCommit(commit, bg);
 
             if (commit != null) {
-                messageLabel.setText(commit.getShortMessage() != null ? commit.getShortMessage() : "");
+                String msg = commit.getShortMessage() != null ? commit.getShortMessage() : "";
+                boolean hasNote = commitsWithNotes.contains(commit.getName());
+                messageLabel.setText(hasNote ? "\uD83D\uDCDD " + msg : msg);
+                messageLabel.setToolTipText(hasNote ? "This commit has a Git note" : null);
             } else {
-                // file-history mode: value is already the short-message string
                 messageLabel.setText(value != null ? value.toString() : "");
             }
 

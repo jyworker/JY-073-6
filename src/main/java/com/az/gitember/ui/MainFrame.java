@@ -4,6 +4,9 @@ import com.az.gitember.data.*;
 import com.az.gitember.dialog.CloneDialog;
 import com.az.gitember.dialog.CommitDialog;
 import com.az.gitember.dialog.CredentialsDialog;
+import com.az.gitember.dialog.GitNotesDialog;
+import com.az.gitember.dialog.GitNotesImportExportDialog;
+import com.az.gitember.dialog.GitNotesSearchDialog;
 import com.az.gitember.dialog.InitDialog;
 import com.az.gitember.dialog.InteractiveContinueAbortDialog;
 import com.az.gitember.dialog.LfsManageDialog;
@@ -177,6 +180,7 @@ public class MainFrame extends JFrame {
 
         workingCopyPanel = new WorkingCopyPanel(statusBar);
         historyPanel = new HistoryPanel(statusBar);
+        historyPanel.setOnAddEditNote(sha -> showAddGitNoteDialog());
         stashDetailPanel = new CommitDetailPanel();
         pullRequestPanel = new PullRequestPanel();
         submodulePanel = new SubmodulePanel(statusBar);
@@ -271,7 +275,17 @@ public class MainFrame extends JFrame {
         menuBar.addUpdateSubmodulesListener(e -> new com.az.gitember.handler.UpdateSubmodulesHandler(this, statusBar).execute());
         menuBar.addSyncSubmodulesListener(e -> submodulePanel.syncSubmoduleUrls());
 
-        // Credentials
+        menuBar.addGitNoteListener(e -> showAddGitNoteDialog());
+        menuBar.addSearchGitNotesListener(e -> {
+            GitNotesSearchDialog dlg = new GitNotesSearchDialog(this);
+            dlg.setVisible(true);
+            dlg.doSearchOnOpen();
+        });
+        menuBar.addImportExportGitNotesListener(e -> {
+            GitNotesImportExportDialog dlg = new GitNotesImportExportDialog(this);
+            dlg.setVisible(true);
+        });
+
         menuBar.addCredentialsListener(e -> showCredentialsDialog());
 
         // Project settings (author / committer identity)
@@ -391,6 +405,80 @@ public class MainFrame extends JFrame {
                 statusBar.setStatus("Credentials saved");
             }
         }, () -> statusBar.setStatus("No repository open"));
+    }
+
+    private void showAddGitNoteDialog() {
+        String sha = historyPanel.getSelectedCommitSha();
+        if (sha == null || sha.isEmpty()) {
+            sha = JOptionPane.showInputDialog(this,
+                    "Enter commit SHA to add/edit a note:",
+                    "Git Note", JOptionPane.PLAIN_MESSAGE);
+        }
+        if (sha == null || sha.isBlank()) return;
+
+        String finalSha = sha.trim();
+        new SwingWorker<String, Void>() {
+            @Override
+            protected String doInBackground() throws Exception {
+                return new com.az.gitember.service.GitNotesService(
+                        Context.getGitRepoService().getRepository()).getNote(finalSha);
+            }
+            @Override
+            protected void done() {
+                try {
+                    String existing = get();
+                    GitNotesDialog dlg = new GitNotesDialog(MainFrame.this, finalSha, existing);
+                    dlg.setVisible(true);
+                    if (dlg.isConfirmed()) {
+                        if (dlg.isDeleteRequested()) {
+                            new SwingWorker<Void, Void>() {
+                                @Override protected Void doInBackground() throws Exception {
+                                    new com.az.gitember.service.GitNotesService(
+                                            Context.getGitRepoService().getRepository())
+                                            .removeNote(finalSha, dlg.getNotesRef());
+                                    return null;
+                                }
+                                @Override protected void done() {
+                                    try {
+                                        get();
+                                        statusBar.setStatus("Note deleted from " + finalSha.substring(0, 7));
+                                        historyPanel.loadHistory(historyPanel.getLastTreeName(), historyPanel.isLastAllHistory());
+                                    } catch (Exception ex) {
+                                        JOptionPane.showMessageDialog(MainFrame.this,
+                                                "Failed to delete note: " + ex.getMessage(),
+                                                "Error", JOptionPane.ERROR_MESSAGE);
+                                    }
+                                }
+                            }.execute();
+                        } else {
+                            new SwingWorker<Void, Void>() {
+                                @Override protected Void doInBackground() throws Exception {
+                                    new com.az.gitember.service.GitNotesService(
+                                            Context.getGitRepoService().getRepository())
+                                            .addNote(finalSha, dlg.getNoteContent(), dlg.getNotesRef());
+                                    return null;
+                                }
+                                @Override protected void done() {
+                                    try {
+                                        get();
+                                        statusBar.setStatus("Note saved for " + finalSha.substring(0, 7));
+                                        historyPanel.loadHistory(historyPanel.getLastTreeName(), historyPanel.isLastAllHistory());
+                                    } catch (Exception ex) {
+                                        JOptionPane.showMessageDialog(MainFrame.this,
+                                                "Failed to save note: " + ex.getMessage(),
+                                                "Error", JOptionPane.ERROR_MESSAGE);
+                                    }
+                                }
+                            }.execute();
+                        }
+                    }
+                } catch (Exception ex) {
+                    JOptionPane.showMessageDialog(MainFrame.this,
+                            "Failed to read note: " + ex.getMessage(),
+                            "Error", JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        }.execute();
     }
 
     private void showInitDialog() {

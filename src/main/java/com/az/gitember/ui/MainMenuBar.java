@@ -30,6 +30,12 @@ public class MainMenuBar extends JMenuBar {
     private final JMenuItem credentialsItem;
     private final JMenuItem projectSettingsItem;
 
+    // Git Notes menu (inside Repository menu)
+    private final JMenu     gitNotesMenu;
+    private final JMenuItem addGitNoteItem;
+    private final JMenuItem searchGitNotesItem;
+    private final JMenuItem importExportGitNotesItem;
+
     // LFS submenu (inside Repository menu)
     private final JMenu     lfsMenu;
     private final JMenuItem manageLfsItem;
@@ -118,6 +124,28 @@ public class MainMenuBar extends JMenuBar {
         openTerminalItem = new JMenuItem("Open Terminal", KeyEvent.VK_T);
         openTerminalItem.setToolTipText("Open a terminal in the repository folder");
 
+        // Git Notes submenu
+        gitNotesMenu = new JMenu("Git Notes");
+        gitNotesMenu.setMnemonic(KeyEvent.VK_N);
+
+        addGitNoteItem = new JMenuItem("Add/Edit Note…", KeyEvent.VK_A);
+        addGitNoteItem.setToolTipText("Add or edit a Git note for the selected commit");
+        addGitNoteItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_N,
+                java.awt.Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()));
+
+        searchGitNotesItem = new JMenuItem("Search Notes…", KeyEvent.VK_S);
+        searchGitNotesItem.setToolTipText("Search commits by note content");
+        searchGitNotesItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F3, 0));
+
+        importExportGitNotesItem = new JMenuItem("Import/Export…", KeyEvent.VK_I);
+        importExportGitNotesItem.setToolTipText("Import or export notes in JSON/CSV format");
+
+        gitNotesMenu.add(addGitNoteItem);
+        gitNotesMenu.addSeparator();
+        gitNotesMenu.add(searchGitNotesItem);
+        gitNotesMenu.addSeparator();
+        gitNotesMenu.add(importExportGitNotesItem);
+
         // LFS submenu
         lfsMenu = new JMenu("Git LFS");
         lfsMenu.setMnemonic(KeyEvent.VK_L);
@@ -151,6 +179,7 @@ public class MainMenuBar extends JMenuBar {
         repoMenu.add(indexHistoryItem);
         repoMenu.add(statisticsItem);
         repoMenu.addSeparator();
+        repoMenu.add(gitNotesMenu);
         repoMenu.add(lfsMenu);
         repoMenu.add(submodulesMenu);
         repoMenu.add(credentialsItem);
@@ -298,6 +327,11 @@ public class MainMenuBar extends JMenuBar {
         repoMenu.setVisible(enabled);
         branchMenu.setVisible(enabled);
         workingCopyMenu.setVisible(enabled);
+        gitNotesMenu.setEnabled(enabled);
+    }
+
+    public void setAddGitNoteEnabled(boolean enabled) {
+        addGitNoteItem.setEnabled(enabled);
     }
 
     // ── Listener registration ─────────────────────────────────────────────────
@@ -330,4 +364,7 @@ public class MainMenuBar extends JMenuBar {
     public void addSyncSubmodulesListener(ActionListener l)     { syncSubmodulesItem.addActionListener(l); }
     public void addInteractiveRebaseListener(ActionListener l)   { interactiveRebaseItem.addActionListener(l); }
     public void addHelpContentsListener(ActionListener l)       { helpContentsItem.addActionListener(l); }
+    public void addGitNoteListener(ActionListener l)            { addGitNoteItem.addActionListener(l); }
+    public void addSearchGitNotesListener(ActionListener l)     { searchGitNotesItem.addActionListener(l); }
+    public void addImportExportGitNotesListener(ActionListener l){ importExportGitNotesItem.addActionListener(l); }
 }
